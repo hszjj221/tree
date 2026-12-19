@@ -1,328 +1,178 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Hand, Camera, CameraOff, AlertCircle, Loader2, XCircle } from 'lucide-react';
-import { FilesetResolver, GestureRecognizer } from '@mediapipe/tasks-vision';
-import { MEDIAPIPE_CONFIG, GESTURES } from '../types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CameraOff, Hand, LoaderCircle, X } from 'lucide-react';
+import type { TreeSettings } from '../types';
+import { HAND_LABELS, trackHand, type Detection, type HandSignal } from '../hooks/gesture';
+import { loadRecognizer, type Recognizer } from '../hooks/vision';
 
-interface GestureControllerProps {
-  isSnowEnabled: boolean;
-  setSnowEnabled: (enabled: boolean) => void;
+type Status = 'off' | 'camera' | 'loading' | 'active' | 'error';
+
+interface Props {
+  paused: boolean;
+  onChange: (patch: Partial<TreeSettings>) => void;
+  onMagic: () => void;
+  onRotate: (radians: number) => void;
 }
 
-interface NormalizedLandmark {
-  x: number;
-  y: number;
-  z?: number;
-  visibility?: number;
+function drawHand(canvas: HTMLCanvasElement, { landmarks }: Detection) {
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const hand = landmarks[0];
+  if (!hand || hand.length < 21) return;
+  ctx.strokeStyle = '#ffdb8b';
+  ctx.fillStyle = '#fffbe4';
+  ctx.lineWidth = 2.4;
+  for (const path of [[0,1,2,3,4], [0,5,6,7,8], [5,9,10,11,12], [9,13,14,15,16], [13,17,18,19,20], [17,0]]) {
+    ctx.beginPath();
+    for (const i of path) ctx.lineTo(hand[i].x * canvas.width, hand[i].y * canvas.height);
+    ctx.stroke();
+  }
+  for (const p of hand) {
+    ctx.beginPath();
+    ctx.arc(p.x * canvas.width, p.y * canvas.height, 3.9, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
-const GestureController: React.FC<GestureControllerProps> = ({ isSnowEnabled, setSnowEnabled }) => {
+function cameraError(error: unknown) {
+  if (error instanceof DOMException) {
+    if (error.name === 'NotAllowedError') return '未获得摄像头权限，请在浏览器设置中允许访问。';
+    if (error.name === 'NotFoundError') return '没有找到摄像头，可以使用下方按钮操作。';
+    if (error.name === 'NotReadableError') return '摄像头正被占用，请关闭其他相机应用后重试。';
+  }
+  return '无法打开摄像头，请检查设备后重试。';
+}
+
+export default function GestureController({ paused, onChange, onMagic, onRotate }: Props) {
+  const [status, setStatus] = useState<Status>('off');
+  const [error, setError] = useState('');
+  const [pose, setPose] = useState<HandSignal>('None');
   const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [isActive, setIsActive] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [currentGesture, setCurrentGesture] = useState<string>(GESTURES.NONE);
-
-  // MediaPipe Refs
-  const gestureRecognizerRef = useRef<GestureRecognizer | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const requestRef = useRef<number>();
-  const lastVideoTimeRef = useRef<number>(-1);
-
-  const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
-      streamRef.current = null;
-    }
-    if (requestRef.current) {
-      cancelAnimationFrame(requestRef.current);
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setIsActive(false);
-    setCurrentGesture(GESTURES.NONE);
-    setIsLoading(false);
+  const overlay = useRef<HTMLCanvasElement>(null);
+  const pausedRef = useRef(paused);
+  useEffect(() => { pausedRef.current = paused; }, [paused]);
+  const session = useRef<AbortController | null>(null);
+  const stop = useCallback(() => {
+    session.current?.abort();
+    session.current = null;
+    setStatus('off');
+    setPose('None');
   }, []);
+  useEffect(() => {
+    const hide = () => { if (document.hidden) stop(); };
+    document.addEventListener('visibilitychange', hide);
+    window.addEventListener('pagehide', stop);
+    return () => {
+      session.current?.abort();
+      document.removeEventListener('visibilitychange', hide);
+      window.removeEventListener('pagehide', stop);
+    };
+  }, [stop]);
 
-  const initializeMediaPipe = async (): Promise<boolean> => {
-    try {
-      const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_CONFIG.wasmUrl);
-      const recognizer = await GestureRecognizer.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: MEDIAPIPE_CONFIG.modelUrl,
-          delegate: 'GPU'
-        },
-        runningMode: 'VIDEO',
-        numHands: 1
-      });
-      gestureRecognizerRef.current = recognizer;
-      return true;
-    } catch (e) {
-      console.error('Failed to load MediaPipe:', e);
-      setError('Failed to load AI model.');
-      return false;
+  async function enable() {
+    stop();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('手势控制需要支持摄像头的浏览器，请使用 HTTPS 或 localhost 打开。');
+      setStatus('error');
+      return;
     }
-  };
+    setStatus('camera');
+    const controller = new AbortController();
+    session.current = controller;
+    const { signal } = controller;
+    const track = trackHand();
+    const video = videoRef.current!;
+    let animation = 0, lastTime = -1, lastRun = -Infinity;
+    let model: Recognizer | undefined;
+    let stream: MediaStream | undefined;
+    const fail = (message: string) => {
+      if (signal.aborted) return;
+      stop();
+      setError(message);
+      setStatus('error');
+    };
+    signal.addEventListener('abort', () => {
+      cancelAnimationFrame(animation);
+      model?.close();
+      stream?.getTracks().forEach(t => t.stop());
+      video.srcObject = null;
+    }, { once: true });
 
-  const startCamera = async () => {
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      // 1. Initialize AI if needed
-      if (!gestureRecognizerRef.current) {
-        const success = await initializeMediaPipe();
-        if (!success) {
-          setIsLoading(false);
+    async function predict(timestamp: number) {
+      if (signal.aborted || !model) return;
+      if (!pausedRef.current && timestamp - lastRun >= 68 && video.readyState >= 2 && video.currentTime !== lastTime) {
+        lastRun = timestamp;
+        lastTime = video.currentTime;
+        try {
+          const result = await model.detect(video, timestamp);
+          if (signal.aborted) return;
+          if (pausedRef.current) { animation = requestAnimationFrame(predict); return; }
+          if (overlay.current) drawHand(overlay.current, result);
+          const { changed, active, angle } = track(result);
+          if (changed) {
+            setPose(active);
+            if (active === 'Open_Palm' || active === 'Closed_Fist') onChange({ snowEnabled: active === 'Open_Palm' });
+            if (active === 'Victory') onMagic();
+          }
+          if (angle) onRotate(angle);
+        } catch {
+          fail('手势识别中断，请重试。');
           return;
         }
       }
+      animation = requestAnimationFrame(predict);
+    }
 
-      // 2. Start Camera (Get Stream FIRST)
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: 320,
-          height: 240,
-          frameRate: 30,
-          facingMode: 'user'
-        }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: 320, height: 240, frameRate: { ideal: 20 } }, audio: false,
       });
-
-      streamRef.current = stream;
-
-      // 3. Update State to render the Video Element
-      setIsActive(true);
-      // isLoading will be set to false in the useEffect once video is ready
-
-    } catch (e) {
-      console.error('Camera error:', e);
-      setError('Camera access denied.');
-      setIsLoading(false);
-    }
-  };
-
-  // Effect to bind stream to video element once it exists
-  useEffect(() => {
-    if (isActive && streamRef.current && videoRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-      videoRef.current.onloadedmetadata = () => {
-        setIsLoading(false);
-        videoRef.current?.play();
-        requestRef.current = requestAnimationFrame(predictWebcam);
-      };
-    }
-  }, [isActive]);
-
-  const drawSkeleton = (
-    landmarks: NormalizedLandmark[],
-    ctx: CanvasRenderingContext2D,
-    width: number,
-    height: number,
-    color: string
-  ) => {
-    ctx.clearRect(0, 0, width, height);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-
-    // Connections
-    const connections: [number, number][] = [
-      [0, 1], [1, 2], [2, 3], [3, 4],       // Thumb
-      [0, 5], [5, 6], [6, 7], [7, 8],       // Index
-      [0, 9], [9, 10], [10, 11], [11, 12],  // Middle
-      [0, 13], [13, 14], [14, 15], [15, 16],// Ring
-      [0, 17], [17, 18], [18, 19], [19, 20], // Pinky
-      [5, 9], [9, 13], [13, 17]             // Palm
-    ];
-
-    // Draw Lines
-    for (const [start, end] of connections) {
-      const p1 = landmarks[start];
-      const p2 = landmarks[end];
-      ctx.beginPath();
-      ctx.moveTo(p1.x * width, p1.y * height);
-      ctx.lineTo(p2.x * width, p2.y * height);
-      ctx.stroke();
-    }
-
-    // Draw Joints
-    for (const point of landmarks) {
-      ctx.beginPath();
-      ctx.arc(point.x * width, point.y * height, 3, 0, 2 * Math.PI);
-      ctx.fill();
-    }
-  };
-
-  const predictWebcam = () => {
-    if (!videoRef.current || !gestureRecognizerRef.current || !streamRef.current) return;
-
-    const video = videoRef.current;
-    if (video.videoWidth === 0 || video.videoHeight === 0) {
-      requestRef.current = requestAnimationFrame(predictWebcam);
+      if (signal.aborted) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => fail('摄像头已断开。'), { signal });
+      video.srcObject = stream;
+      await video.play();
+    } catch (error) {
+      fail(cameraError(error));
       return;
     }
-
-    const nowInMs = Date.now();
-
-    if (video.currentTime !== lastVideoTimeRef.current) {
-      lastVideoTimeRef.current = video.currentTime;
-
-      const results = gestureRecognizerRef.current.recognizeForVideo(video, nowInMs);
-
-      // Draw Skeleton
-      if (canvasRef.current) {
-        const ctx = canvasRef.current.getContext('2d');
-        if (ctx) {
-          const width = canvasRef.current.width;
-          const height = canvasRef.current.height;
-
-          if (results.landmarks && results.landmarks.length > 0) {
-            const landmarks = results.landmarks[0];
-            const gesture = results.gestures.length > 0 ? results.gestures[0][0].categoryName : GESTURES.NONE;
-
-            let color = 'rgba(255, 255, 255, 0.8)';
-            if (gesture === GESTURES.OPEN_PALM) color = '#4ade80'; // Green
-            if (gesture === GESTURES.CLOSED_FIST) color = '#f87171'; // Red
-
-            drawSkeleton(landmarks as NormalizedLandmark[], ctx, width, height, color);
-          } else {
-            ctx.clearRect(0, 0, width, height);
-          }
-        }
-      }
-
-      if (results.gestures.length > 0) {
-        const category = results.gestures[0][0].categoryName;
-        const score = results.gestures[0][0].score;
-
-        // Use configured threshold (lowered from 0.5 to 0.35 for better sensitivity)
-        if (score > MEDIAPIPE_CONFIG.gestureThreshold) {
-          setCurrentGesture(category);
-
-          if (category === GESTURES.OPEN_PALM) {
-            setSnowEnabled(true);
-          } else if (category === GESTURES.CLOSED_FIST) {
-            setSnowEnabled(false);
-          }
-        }
-      } else {
-        setCurrentGesture(GESTURES.NONE);
-      }
+    if (signal.aborted) return;
+    setStatus('loading');
+    try {
+      model = await loadRecognizer(signal);
+      if (signal.aborted) return model.close();
+      setStatus('active');
+      animation = requestAnimationFrame(predict);
+    } catch {
+      fail('手势模型加载失败，请检查网络或浏览器的图形加速设置。');
     }
-
-    requestRef.current = requestAnimationFrame(predictWebcam);
-  };
-
-  useEffect(() => {
-    return () => {
-      stopCamera();
-    };
-  }, [stopCamera]);
-
-  // UI Rendering
-
-  if (!isActive) {
-    return (
-      <div className="fixed top-4 right-4 z-50 flex flex-col items-end">
-        <button
-          onClick={startCamera}
-          disabled={isLoading}
-          className="flex items-center gap-2 bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/20 text-white px-4 py-2 rounded-full transition-all shadow-lg active:scale-95 group"
-        >
-          {isLoading ? (
-            <Loader2 size={18} className="animate-spin" />
-          ) : (
-            <Camera size={18} className="group-hover:scale-110 transition-transform"/>
-          )}
-          <span className="text-sm font-medium">
-            {isLoading ? 'Loading AI...' : 'Enable Gesture Control'}
-          </span>
-        </button>
-        {error && (
-          <div className="mt-2 bg-red-500/80 backdrop-blur-md text-white text-xs px-3 py-1 rounded-lg flex items-center gap-1">
-            <AlertCircle size={12} />
-            {error}
-          </div>
-        )}
-      </div>
-    );
   }
 
+  const busy = status === 'loading' || status === 'camera';
+  const active = busy || status === 'active';
   return (
-    <div className="fixed top-4 right-4 z-50 flex flex-col items-end gap-2">
-       {/* Widget */}
-       <div className="bg-black/60 backdrop-blur-md p-3 rounded-xl border border-white/10 flex items-center gap-4 shadow-2xl transition-all">
-
-        {/* Video Feed & Skeleton Overlay */}
-        <div className="relative w-32 h-24 overflow-hidden rounded-lg bg-black border border-white/10">
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className="absolute inset-0 w-full h-full object-cover opacity-60"
-            style={{ transform: 'scaleX(-1)' }}
-          />
-          <canvas
-            ref={canvasRef}
-            width={128}
-            height={96}
-            className="absolute inset-0 w-full h-full"
-            style={{ transform: 'scaleX(-1)' }}
-          />
-
-          {/* Status Bar Indicator */}
-          <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/20">
-            <div
-              className={`h-full transition-all duration-300 ${
-                currentGesture === GESTURES.OPEN_PALM ? 'bg-green-500 w-full' :
-                currentGesture === GESTURES.CLOSED_FIST ? 'bg-red-500 w-full' : 'w-0'
-              }`}
-            />
-          </div>
+    <div className="gestures">
+      <button type="button" className="gesture-button glass" data-testid="gesture" aria-pressed={active}
+        onClick={active ? stop : enable} aria-label={active ? '关闭手势控制' : '开启手势控制'}>
+        {busy ? <LoaderCircle className="spin" /> : <Hand />}<span>{active ? '关闭手势' : '手势控制'}</span>
+      </button>
+      <div className="gesture-panel glass" hidden={status === 'off'}>
+        <button type="button" aria-label="关闭相机面板" className="close" onClick={stop}><X /></button>
+        <div className="monitor" hidden={status === 'error' || status === 'camera'}>
+          <video autoPlay playsInline muted ref={videoRef} />
+          <canvas ref={overlay} width="320" height="240" />
         </div>
-
-        {/* Info & Instructions */}
-        <div className="flex flex-col min-w-[100px]">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] uppercase tracking-wider text-white/40 font-bold">Detected</span>
-            <button
-              onClick={stopCamera}
-              className="text-white/40 hover:text-white transition-colors"
-              title="Turn off camera"
-            >
-              <CameraOff size={12} />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 mb-2 h-6">
-            {currentGesture === GESTURES.OPEN_PALM ? (
-               <div className="flex items-center gap-1.5 text-green-400 font-bold text-sm animate-pulse">
-                <Hand size={16} /> <span>Palm (ON)</span>
-               </div>
-            ) : currentGesture === GESTURES.CLOSED_FIST ? (
-               <div className="flex items-center gap-1.5 text-red-400 font-bold text-sm animate-pulse">
-                <XCircle size={16} /> <span>Fist (OFF)</span>
-               </div>
-            ) : (
-               <span className="text-white/60 text-xs italic">...waiting...</span>
-            )}
-          </div>
-
-          {/* Instruction Mini-badges */}
-          <div className="flex gap-2 text-[10px] text-white/50">
-            <div className={`px-1.5 py-0.5 rounded border ${isSnowEnabled ? 'bg-green-500/20 border-green-500/50 text-green-200' : 'border-white/10'}`}>
-             🖐 Open
-            </div>
-            <div className={`px-1.5 py-0.5 rounded border ${!isSnowEnabled ? 'bg-red-500/20 border-red-500/50 text-red-200' : 'border-white/10'}`}>
-             ✊ Fist
-            </div>
-          </div>
-        </div>
-       </div>
+        {status === 'error' ? <>
+          <strong><CameraOff size={17} />手势控制不可用</strong>
+          <p role="alert">{error}</p>
+          <button type="button" className="secondary" onClick={enable}>重试</button>
+        </> : <>
+          <strong role="status">{status === 'camera' ? '请允许使用摄像头' : busy ? '正在加载手势模型…' : HAND_LABELS[pose]}</strong>
+          <p>张掌飘雪，握拳停雪<br />移动手掌旋转，比 V 聚散</p>
+          <small>画面只在本机识别</small>
+        </>}
+      </div>
     </div>
   );
-};
-
-export default GestureController;
+}

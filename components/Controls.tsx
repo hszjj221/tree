@@ -1,97 +1,61 @@
-import React from 'react';
-import { TreeSettings, LightColorMode } from '../types';
-import { Snowflake, Lightbulb, Palette } from 'lucide-react';
+import { Camera, Images, Lightbulb, LightbulbOff, MoveHorizontal, Snowflake, Sparkles, TreePine } from 'lucide-react';
+import { LIGHT_MODES, type LightMode, type TreeSettings } from '../types';
 
-interface ControlsProps {
+interface Props {
   settings: TreeSettings;
-  updateSetting: <K extends keyof TreeSettings>(key: K, value: TreeSettings[K]) => void;
+  onChange: (update: Partial<TreeSettings>) => void;
+  onPhotos: () => void;
+  onCard: () => void;
+  photoCount: number;
 }
 
-const Controls: React.FC<ControlsProps> = ({ settings, updateSetting }) => {
-  const cycleColorMode = () => {
-    const modes: LightColorMode[] = [
-      LightColorMode.MultiColor,
-      LightColorMode.WarmWhite,
-      LightColorMode.BlueIce
-    ];
-    const currentIndex = modes.indexOf(settings.colorMode);
-    const nextMode = modes[(currentIndex + 1) % modes.length];
-    updateSetting('colorMode', nextMode);
-  };
+function Palette({ mode }: { mode: LightMode }) {
+  const [a, b, c] = LIGHT_MODES[mode].colors;
+  return (
+    <svg viewBox="0 0 26 26" width="26" height="26" aria-hidden="true" className="palette">
+      <circle cx="13" cy="8.5" r="6.4" fill={a} />
+      <circle cx="8.1" cy="16.8" r="6.4" fill={b} />
+      <circle cx="17.9" cy="16.8" r="6.4" fill={c} />
+    </svg>
+  );
+}
 
-  const getColorModeLabel = (mode: LightColorMode): string => {
-    switch (mode) {
-      case LightColorMode.WarmWhite:
-        return '暖白';
-      case LightColorMode.BlueIce:
-        return '冰蓝';
-      case LightColorMode.MultiColor:
-      default:
-        return '多彩';
-    }
-  };
-
-  const getColorModeColor = (mode: LightColorMode): string => {
-    switch (mode) {
-      case LightColorMode.WarmWhite:
-        return 'text-amber-300';
-      case LightColorMode.BlueIce:
-        return 'text-cyan-300';
-      case LightColorMode.MultiColor:
-      default:
-        return 'text-transparent bg-clip-text bg-gradient-to-r from-red-400 via-green-400 to-blue-400';
-    }
-  };
+export default function Controls({ settings, onChange, onPhotos, onCard, photoCount }: Props) {
+  const { lightsOn, colorMode, snowEnabled, scattered } = settings;
+  const modes = Object.keys(LIGHT_MODES) as LightMode[];
+  const colorName = LIGHT_MODES[colorMode].name;
 
   return (
-    <div className="fixed bottom-6 right-6 flex flex-col gap-3 z-50">
-      {/* Color Mode Cycle Button */}
-      <button
-        onClick={cycleColorMode}
-        disabled={!settings.lightsOn}
-        className={`flex items-center gap-2 px-4 py-3 rounded-full transition-all duration-300 border border-white/20 backdrop-blur-md shadow-lg ${
-          settings.lightsOn
-            ? 'bg-white/10 text-white hover:bg-white/20 active:scale-95'
-            : 'bg-black/40 text-gray-500 cursor-not-allowed'
-        }`}
-        title="切换灯光颜色"
-        aria-label={`切换灯光颜色，当前模式：${getColorModeLabel(settings.colorMode)}`}
-      >
-        <Palette size={20} />
-        <span className={`text-sm font-medium ${getColorModeColor(settings.colorMode)}`}>
-          {getColorModeLabel(settings.colorMode)}
-        </span>
+    <footer className="toolbar">
+      <p className="hint"><MoveHorizontal size={17} />拖动旋转<span>·</span>双击{scattered ? '聚合' : '散开'}</p>
+      <div className="dock glass" role="group" aria-label="圣诞树设置">
+        <button type="button" data-testid="light" aria-label={lightsOn ? '关闭灯光' : '开启灯光'}
+          aria-pressed={lightsOn} onClick={() => onChange({ lightsOn: !lightsOn })}>
+          {lightsOn ? <Lightbulb className="lit" /> : <LightbulbOff />}灯光
+        </button>
+        <button type="button" data-testid="mode" aria-label={'切换灯色，当前' + colorName}
+          disabled={!lightsOn} title="切换灯色"
+          onClick={() => onChange({ colorMode: modes[(modes.indexOf(colorMode) + 1) % modes.length] })}>
+          <Palette mode={colorMode} />{colorName}
+        </button>
+        <i aria-hidden="true" />
+        <button type="button" className="magic" data-testid="magic" onClick={() => onChange({ scattered: !scattered })}
+          aria-label={scattered ? '聚合圣诞树' : '星光散开'} aria-pressed={scattered}>
+          <span>{scattered ? <TreePine /> : <Sparkles />}</span>
+          {scattered ? '聚合' : '散开'}
+        </button>
+        <i aria-hidden="true" />
+        <button type="button" data-testid="snow" aria-pressed={snowEnabled} aria-label={snowEnabled ? '关闭飘雪' : '开启飘雪'}
+          onClick={() => onChange({ snowEnabled: !snowEnabled })}>
+          <Snowflake className={snowEnabled ? 'snowing' : ''} />飘雪
+        </button>
+        <button type="button" data-testid="photo" aria-label="管理照片" onClick={onPhotos}>
+          <Images />照片{photoCount > 0 && <small>{photoCount}</small>}
+        </button>
+      </div>
+      <button type="button" className="card-button glass" data-testid="save" aria-label="制作贺卡" onClick={onCard}>
+        <Camera aria-hidden="true" size={19} /><span>制作贺卡</span>
       </button>
-
-      {/* Lights Toggle */}
-      <button
-        onClick={() => updateSetting('lightsOn', !settings.lightsOn)}
-        className={`p-3 rounded-full transition-all duration-300 border border-white/20 backdrop-blur-md shadow-lg ${
-          settings.lightsOn
-            ? 'bg-amber-500/80 text-white shadow-[0_0_15px_rgba(245,158,11,0.5)]'
-            : 'bg-black/40 text-gray-400 hover:bg-black/60 active:scale-95'
-        }`}
-        title="开关灯光"
-        aria-label={settings.lightsOn ? '关闭灯光' : '开启灯光'}
-      >
-        <Lightbulb size={24} />
-      </button>
-
-      {/* Snow Toggle */}
-      <button
-        onClick={() => updateSetting('snowEnabled', !settings.snowEnabled)}
-        className={`p-3 rounded-full transition-all duration-300 border border-white/20 backdrop-blur-md shadow-lg ${
-          settings.snowEnabled
-            ? 'bg-blue-600 text-white shadow-[0_0_15px_rgba(37,99,235,0.5)]'
-            : 'bg-black/40 text-gray-400 hover:bg-black/60 active:scale-95'
-        }`}
-        title="开关雪花"
-        aria-label={settings.snowEnabled ? '关闭雪花' : '开启雪花'}
-      >
-        <Snowflake size={24} className={settings.snowEnabled ? 'animate-[spin_3s_linear_infinite]' : ''} />
-      </button>
-    </div>
+    </footer>
   );
-};
-
-export default Controls;
+}

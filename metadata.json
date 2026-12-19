@@ -1,6 +1,6 @@
 {
-  "name": "Festive Christmas Tree",
-  "description": "An interactive, animated Christmas tree with customizable lights, falling snow, and festive atmosphere.",
+  "name": "雪夜圣诞树",
+  "description": "转动雪夜里的 3D 圣诞树，挂上照片，让彩灯散成星光，制作一张带祝福的圣诞贺卡。",
   "requestFramePermissions": [
     "camera"
   ]

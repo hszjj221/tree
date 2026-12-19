@@ -1,42 +1,27 @@
-export enum LightColorMode {
-  WarmWhite = 'WARM_WHITE',
-  MultiColor = 'MULTI_COLOR',
-  BlueIce = 'BLUE_ICE'
-}
+export const LIGHT_MODES = {
+  gold: { name: '暖白', colors: ['#ff932b', '#ffe19b', '#ffb347', '#ffd070'] },
+  ice: { name: '冰蓝', colors: ['#80dcff', '#c2edff', '#a7adff', '#58c8ff'] },
+  multi: { name: '多彩', colors: ['#ff4946', '#ffcd48', '#52e5bf', '#6ea3ff'] },
+} as const;
+
+export type LightMode = keyof typeof LIGHT_MODES;
 
 export interface TreeSettings {
   lightsOn: boolean;
-  colorMode: LightColorMode;
+  colorMode: LightMode;
   snowEnabled: boolean;
+  scattered: boolean;
 }
 
-// Tree particle types
-export type ParticleType = 'leaf' | 'light' | 'ornament' | 'tinsel' | 'star' | 'ray' | 'trunk';
+export const DEFAULT_SETTINGS: TreeSettings = {
+  lightsOn: true,
+  colorMode: 'gold',
+  snowEnabled: true,
+  scattered: false,
+};
 
-export interface TreeParticle {
-  x: number;
-  y: number;
-  z: number;
-  color: string;
-  size: number;
-  type: ParticleType;
-  swayOffset: number;
-  blinkOffset?: number;
-  baseX: number;
-  baseY: number;
-  rotation?: number;
+export interface Photo {
+  image: HTMLImageElement;
+  id: number;
+  url: string;
 }
-
-// MediaPipe gesture recognition configuration
-export const MEDIAPIPE_CONFIG = {
-  wasmUrl: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/wasm',
-  modelUrl: 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task',
-  gestureThreshold: 0.35, // Lowered from 0.5 for better sensitivity
-} as const;
-
-// Gesture types
-export const GESTURES = {
-  OPEN_PALM: 'Open_Palm',
-  CLOSED_FIST: 'Closed_Fist',
-  NONE: 'None',
-} as const;

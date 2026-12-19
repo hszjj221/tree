@@ -1,72 +1,105 @@
-import React, { useState, useCallback } from 'react';
-import Snow from './components/Snow';
-import Tree from './components/Tree';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Maximize, Minimize, Music2, AudioLines, LoaderCircle } from 'lucide-react';
+import Tree, { type TreeHandle } from './components/Tree';
+import { readCard } from './card';
+import Greeting from './components/Greeting';
 import Controls from './components/Controls';
 import GestureController from './components/GestureController';
-import { TreeSettings, LightColorMode } from './types';
+import Album from './components/Album';
+import Dialog from './components/Dialog';
+import Postcard from './components/Postcard';
+import { useMusic } from './hooks/useMusic';
+import { SONG_TITLE } from './music/jingleBells';
+import { useFullscreen } from './hooks/useFullscreen';
+import type { SceneSnapshot } from './scene/engine';
+import type { Photo, TreeSettings } from './types';
+import '@fontsource/great-vibes/latin-400.css';
+import './style.css';
 
-const App: React.FC = () => {
-  const [settings, setSettings] = useState<TreeSettings>({
-    lightsOn: true,
-    colorMode: LightColorMode.MultiColor,
-    snowEnabled: true,
-  });
+type DialogState =
+  | { type: 'photos'; selected: number | null }
+  | { type: 'card'; scene: SceneSnapshot | 'pending' | 'error'; settings: TreeSettings };
 
-  const updateSetting = useCallback(<K extends keyof TreeSettings>(key: K, value: TreeSettings[K]) => {
-    setSettings((prev) => {
-      if (prev[key] === value) return prev;
-      return { ...prev, [key]: value };
-    });
+export default function App() {
+  const tree = useRef<TreeHandle>(null);
+  const [initial] = useState(() => readCard(location.hash));
+  const [settings, setSettings] = useState(initial.settings);
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [wish, setWish] = useState(initial.wish);
+  const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [notice, setNotice] = useState('');
+  const music = useMusic(setNotice);
+  const musicLabel = (music.playing ? '暂停音乐' : '播放音乐') + '《' + SONG_TITLE + '》';
+  const screen = useFullscreen(setNotice);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    function receiveCard() {
+      const card = readCard(location.hash);
+      setSettings(card.settings);
+      setWish(card.wish);
+      setDialog(null);
+    }
+    window.addEventListener('hashchange', receiveCard);
+    return () => window.removeEventListener('hashchange', receiveCard);
   }, []);
-  
+
+  const change = useCallback((patch: Partial<TreeSettings>) => {
+    setSettings(current => ({ ...current, ...patch }));
+  }, []);
+  const magic = useCallback(() => {
+    setSettings(s => ({ ...s, scattered: !s.scattered }));
+  }, []);
+  const rotate = useCallback((angle: number) => tree.current?.rotate(angle), []);
+  const openAlbum = (selected: number | null = null) => setDialog({ type: 'photos', selected });
+  const close = () => setDialog(null);
+  async function makeCard() {
+    const pending: DialogState = { type: 'card', scene: 'pending', settings };
+    setDialog(pending);
+    let scene: SceneSnapshot | 'error';
+    try {
+      scene = await tree.current!.snapshot();
+    } catch {
+      scene = 'error';
+    }
+    // A slow capture must not reopen a dismissed dialog.
+    setDialog(current => current === pending ? { ...pending, scene } : current);
+  }
+
   return (
-    <div className="relative min-h-screen w-full overflow-hidden bg-[#050A19] flex flex-col items-center justify-end pb-10">
-      
-      {/* 
-         ATMOSPHERE LAYERS 
-         Matches the reference: Dark blue starry night with a top-down blue spotlight/rays 
-      */}
-      
-      {/* 1. Base Gradient - Deep Blue/Black */}
-      <div className="absolute inset-0 bg-gradient-to-b from-[#020510] via-[#081229] to-[#0a1630] pointer-events-none"></div>
-
-      {/* 2. God Rays / Spotlight from top center */}
-      <div 
-        className="absolute top-0 left-1/2 -translate-x-1/2 w-full h-full pointer-events-none opacity-60"
-        style={{
-            background: 'conic-gradient(from 180deg at 50% -10%, transparent 40%, rgba(50, 100, 255, 0.1) 45%, rgba(100, 150, 255, 0.2) 50%, rgba(50, 100, 255, 0.1) 55%, transparent 60%)',
-            filter: 'blur(40px)',
-        }}
-      ></div>
-      
-      {/* 3. Central Glow behind tree */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[600px] bg-blue-500/10 rounded-full blur-[100px] pointer-events-none"></div>
-
-      {/* 4. Falling Stars / Static Background Stars */}
-      <div className="absolute inset-0 pointer-events-none opacity-40" 
-           style={{ backgroundImage: 'radial-gradient(white 1px, transparent 1px)', backgroundSize: '50px 50px' }}>
+    <main>
+      <Tree ref={tree} paused={dialog !== null} settings={settings} photos={photos} onMagic={magic} onPhoto={openAlbum} />
+      <Greeting wish={wish} />
+      <div className="utilities">
+        <GestureController paused={dialog !== null} onChange={change} onMagic={magic} onRotate={rotate} />
+        <button className="circle glass" aria-label={musicLabel}
+          title={musicLabel} aria-pressed={music.playing} data-testid="music" onClick={music.toggle}>
+          {music.playing ? <AudioLines /> : <Music2 />}
+        </button>
+        {screen.available && (
+          <button className="circle glass" aria-label={screen.full ? '退出全屏' : '进入全屏'}
+            title={screen.full ? '退出全屏' : '进入全屏'} onClick={screen.toggle}>
+            {screen.full ? <Minimize /> : <Maximize />}
+          </button>
+        )}
       </div>
-
-
-      {settings.snowEnabled && <Snow />}
-
-      <div className="z-10 w-full px-4 relative">
-        <Tree 
-            lightsOn={settings.lightsOn} 
-            colorMode={settings.colorMode}
-        />
-      </div>
-      
-      {/* Gesture Control for Snow */}
-      <GestureController 
-        isSnowEnabled={settings.snowEnabled} 
-        setSnowEnabled={(enabled) => updateSetting('snowEnabled', enabled)} 
-      />
-
-      <Controls settings={settings} updateSetting={updateSetting} />
-      
-    </div>
+      <Controls settings={settings} onChange={change} photoCount={photos.length}
+        onPhotos={() => openAlbum()} onCard={makeCard} />
+      {dialog?.type === 'photos' && <Album photos={photos} onChange={setPhotos} selected={dialog.selected} onClose={close} />}
+      {dialog?.type === 'card' && (
+        <Dialog title="制作贺卡" onClose={close}>
+          {dialog.scene === 'pending' ? <p className="card-loading" role="status"><LoaderCircle className="spin" />正在生成贺卡…</p>
+            : dialog.scene === 'error' ? <>
+              <p className="warning" role="alert">无法生成贺卡，请检查背景图是否加载完成。</p>
+              <div className="actions"><button className="secondary" onClick={makeCard}>重试</button></div>
+            </> : <Postcard settings={dialog.settings} scene={dialog.scene} wish={wish} onWish={setWish} onClose={close} />}
+        </Dialog>
+      )}
+      <div className="status" role="status">{notice && <span className="glass">{notice}</span>}</div>
+    </main>
   );
-};
-
-export default App;
+}

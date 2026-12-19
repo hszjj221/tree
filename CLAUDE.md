@@ -1,63 +1,30 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+## 开发与验证
 
-## 项目概述
+项目使用 React 19、TypeScript、Vite 和 Three.js。CI 使用 Node.js 22。首次安装运行 `npm ci`，浏览器测试需要 `npx playwright install --only-shell chromium`。
 
-这是一个基于 React + Vite 的节日圣诞树交互式 Web 应用，使用 Canvas 2D 进行高性能渲染，集成 MediaPipe AI 手势识别控制。
-
-## 开发命令
-
-```bash
-npm run dev      # 启动开发服务器 (端口 3000)
-npm run build    # 生产构建
-npm run preview  # 预览生产构建
+```sh
+npm run dev        # http://localhost:3000/tree/
+npm run typecheck  # 严格类型检查
+npm run build      # 类型检查和生产构建
+npm run preview    # 预览 dist/
+npm test           # 构建后执行 Playwright 测试
 ```
 
-## 架构
+## 代码结构
 
-### 组件层次
+- [App.tsx](App.tsx) 管理场景设置、照片、祝福和对话框。共享类型、灯色和默认设置在 [types.ts](types.ts)。
+- [Tree.tsx](components/Tree.tsx) 处理指针、键盘和场景生命周期。[scene/engine.ts](scene/engine.ts) 统一调度动画、尺寸变化、点击检测和快照。
+- [scene/model.ts](scene/model.ts) 用固定种子生成枝叶与挂饰布局。[scene/layout.ts](scene/layout.ts) 提供正交投影、安全区与标题坐标。WebGL 和 Canvas 渲染器共享这两套数据。
+- [scene/renderer.ts](scene/renderer.ts) 负责 Three.js 场景和资源释放。[scene/fallback.ts](scene/fallback.ts) 处理无 WebGL 2 或上下文丢失的情况。[scene/atmosphere.ts](scene/atmosphere.ts) 和 [scene/photos.ts](scene/photos.ts) 负责前后两层 Canvas。
+- [GestureController.tsx](components/GestureController.tsx) 管理摄像头会话。[hooks/gesture.ts](hooks/gesture.ts) 过滤抖动，[hooks/vision.ts](hooks/vision.ts) 优先在 Worker 中加载本地 MediaPipe，必要时使用主线程。
+- [Album.tsx](components/Album.tsx) 处理本地照片。[Postcard.tsx](components/Postcard.tsx) 合成 PNG，[card.ts](card.ts) 管理祝福长度和链接字段。[Greeting.tsx](components/Greeting.tsx) 在场景与贺卡中复用同一套排版。
+- [tests/](tests/) 覆盖确定性布局、真实生产页面、模拟摄像头、照片与链接、移动端交互和降级渲染。
 
-```
-App.tsx (根组件)
-├── Snow.tsx           # Canvas 雪花粒子动画
-├── Tree.tsx           # 圣诞树 Canvas 渲染（叶子、装饰、彩灯、彩带）
-├── GestureController.tsx  # MediaPipe 手势识别
-└── Controls.tsx       # UI 控制面板（雪花、灯光、颜色切换）
-```
+## 约定
 
-### 通用 Hooks
-
-- [hooks/useCanvasResize.ts](hooks/useCanvasResize.ts) - Canvas 尺寸调整，支持 DPR（高分屏适配）
-- [hooks/useAnimationFrame.ts](hooks/useAnimationFrame.ts) - requestAnimationFrame 循环管理
-
-### 核心设计模式
-
-1. **Canvas 2D 渲染**: 圣诞树和雪花使用粒子系统，通过 z-index 深度排序实现伪 3D 效果
-2. **DPR 支持**: 所有 Canvas 自动适配设备像素比，确保高分屏清晰度
-3. **状态管理**: 使用泛型化的 `updateSetting<T>(key, value)` 函数进行类型安全的状态更新
-4. **手势识别**: MediaPipe Tasks Vision，使用 `MEDIAPIPE_CONFIG` 配置
-5. **路径别名**: `@/*` 映射到项目根目录
-
-### 文件结构
-
-| 文件 | 说明 |
-|------|------|
-| [App.tsx](App.tsx) | 主应用，管理全局 `TreeSettings` 状态 |
-| [types.ts](types.ts) | 类型定义 (`LightColorMode`, `TreeParticle`, `MEDIAPIPE_CONFIG`, `GESTURES`) |
-| [components/Tree.tsx](components/Tree.tsx) | 圣诞树渲染，使用 `useRef` 缓存粒子避免不必要的重建 |
-| [components/Snow.tsx](components/Snow.tsx) | 雪花粒子动画，带 `maxParticles` 上限 |
-| [components/GestureController.tsx](components/GestureController.tsx) | 摄像头和手势识别，`gestureThreshold: 0.35` |
-| [components/Controls.tsx](components/Controls.tsx) | 控制面板（雪花、灯光开关、颜色模式切换） |
-| [hooks/](hooks/) | 通用 Hooks |
-
-### 重要约定
-
-- **Canvas 组件**: 使用 `useCanvasResize` 和 `useAnimationFrame` Hooks
-- **粒子系统**: 使用 `useRef` 缓存粒子数据，避免 props 变化时重新初始化
-- **类型定义**: 所有配置常量和类型定义在 `types.ts` 中统一管理
-- **可访问性**: 按钮添加 `aria-label` 属性
-
-## 部署
-
-项目通过 GitHub Actions 自动部署到 GitHub Pages，推送到 `main` 分支触发部署。基础路径为 `/tree/`。
+- 按帧更新的数据保留在场景实例中。灯色、飘雪和窗口大小变化时保持挂饰位置稳定。
+- 按钮提供可访问名称，纯图标按钮使用 `aria-label`。场景支持键盘操作与系统减少动态效果设置。
+- 照片和视频帧在浏览器中处理。分享字段由 [card.ts](card.ts) 显式选取。
+- `@/*` 映射到项目根目录。GitHub Pages 使用 `/tree/`，静态资源路径遵循 [Vite 配置](vite.config.ts) 的 `base`。推送到 `main` 后由 GitHub Actions 验证并部署。
