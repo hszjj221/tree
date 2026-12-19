@@ -57,8 +57,10 @@ export default function Tree({ ref, settings, photos, paused, onMagic, onPhoto }
   return (
     <>
       <picture>
+        {/* WebKit can fetch a detached img's src before React attaches it to the picture. */}
         <source media="(max-aspect-ratio: 9/10)" srcSet={import.meta.env.BASE_URL + 'art/alpine-night-mobile.webp'} />
-        <img className="landscape" alt="" ref={background} fetchPriority="high" src={import.meta.env.BASE_URL + 'art/alpine-night.webp'} />
+        <source srcSet={import.meta.env.BASE_URL + 'art/alpine-night.webp'} />
+        <img className="landscape" alt="" ref={background} fetchPriority="high" />
       </picture>
       <div className="scene" ref={container} role="group" tabIndex={0}
         aria-label="互动圣诞树。左右拖动或按方向键旋转，双击或按空格切换星光聚散。"

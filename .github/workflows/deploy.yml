@@ -1,54 +1,79 @@
-name: Deploy to GitHub Pages
+name: Deploy to Cloudflare Pages
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: write   # needed for pushing gh-pages
-  pages: read       # preserve the custom domain configured in Pages settings
+  contents: read
+
+concurrency:
+  group: cloudflare-pages-production
+  cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
-    # The locked Chromium headless shell includes a Linux build for 24.04.
+  test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Chromium for the browser tests
-        run: npx playwright install --with-deps --only-shell chromium
-
-      - name: Typecheck, build and test the production site
-        run: npm test
-
-      - name: Check assets and gestures at the custom domain root
+      - run: npm ci
+      - name: Install Chromium and WebKit for the browser tests
+        run: npx playwright install --with-deps --only-shell chromium webkit
+      - name: Build and test the production site at the domain root
         env:
           TEST_SITE_ROOT: '1'
-        run: npx playwright test --grep 'production page is self-contained|MediaPipe runs locally'
-
-      - name: Prepare Pages fallback and retain the current domain
+        run: npm test
+      - name: Check portrait image selection in WebKit
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp dist/index.html dist/404.html
-          domain=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq '.cname // empty')
-          if [ -n "$domain" ]; then
-            printf '%s\n' "$domain" > dist/CNAME
-          fi
-
-      - name: Deploy
-        uses: peaceiris/actions-gh-pages@v4
+          TEST_SITE_ROOT: '1'
+        run: npx playwright test tests/background.spec.ts --browser=webkit
+      - name: Check relative asset paths under /tree/
+        run: npx playwright test --grep 'production page is self-contained|MediaPipe runs locally'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./dist
-          publish_branch: gh-pages
+          name: tested-site
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: cloudflare-pages
+      url: https://tree.zunolab.dev/
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-site
+          path: dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Publish the tested files to Cloudflare Pages
+        id: publish
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.176.0'
+          packageManager: npm
+          command: pages deploy dist --project-name=zunolab-tree --branch=main --commit-hash=${{ github.sha }}
+      - name: Verify the deployed homepage
+        env:
+          DEPLOYMENT_URL: ${{ steps.publish.outputs.deployment-url }}
+        run: |
+          curl --fail --silent --show-error --compressed --max-time 20 \
+            --retry 5 --retry-delay 3 --retry-all-errors "$DEPLOYMENT_URL" -o live.html
+          cmp dist/index.html live.html

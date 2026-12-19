@@ -27,3 +27,11 @@ dist-ssr
 test-results/
 playwright-report/
 blob-report/
+
+# Local Cloudflare tooling
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
