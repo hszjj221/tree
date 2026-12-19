@@ -25,16 +25,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Install Chromium and WebKit for the browser tests
-        run: npx playwright install --with-deps --only-shell chromium webkit
+      - name: Install browser test engines
+        run: npx playwright install --with-deps --only-shell chromium webkit firefox
       - name: Build and test the production site at the domain root
         env:
           TEST_SITE_ROOT: '1'
         run: npm test
-      - name: Check portrait image selection in WebKit
+      - name: Check portrait image selection in WebKit and Firefox
         env:
           TEST_SITE_ROOT: '1'
-        run: npx playwright test tests/background.spec.ts --browser=webkit
+        run: |
+          npx playwright test tests/background.spec.ts --browser=webkit
+          npx playwright test tests/background.spec.ts --browser=firefox
       - name: Check relative asset paths under /tree/
         run: npx playwright test --grep 'production page is self-contained|MediaPipe runs locally'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -77,3 +79,16 @@ jobs:
           curl --fail --silent --show-error --compressed --max-time 20 \
             --retry 5 --retry-delay 3 --retry-all-errors "$DEPLOYMENT_URL" -o live.html
           cmp dist/index.html live.html
+      - name: Verify the custom domain serves the same HTML to browsers
+        run: |
+          # The zone proxy can alter HTML for browser requests only.
+          for attempt in {1..8}; do
+            if curl --fail --silent --show-error --compressed --max-time 15 \
+              -H 'Accept: text/html' -A 'Mozilla/5.0 (compatible; site verification)' \
+              https://tree.zunolab.dev/ -o public.html && cmp -s dist/index.html public.html; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'The public homepage differs from the tested build.' >&2
+          exit 1
