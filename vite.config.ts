@@ -29,8 +29,9 @@ function visionRuntime(): Plugin {
   };
 }
 
-export default defineConfig({
-  base: '/tree/',
+export default defineConfig(({ command }) => ({
+  // One build serves both the repository path and the custom domain root.
+  base: command === 'build' ? './' : '/tree/',
   server: { port: 3000, host: '0.0.0.0' },
   plugins: [react(), visionRuntime()],
   build: {
@@ -44,4 +45,4 @@ export default defineConfig({
     },
   },
   resolve: { alias: { '@': path.resolve(__dirname, '.') } },
-});
+}));

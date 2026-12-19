@@ -53,6 +53,8 @@ npm run dev
 
 React 19 管理交互，Three.js 负责树枝、挂饰和粒子，Canvas 2D 绘制雪花、光晕、照片与祝福。场景静止时复用 3D 画面，切到后台时停止绘制。WebGL 2 不可用或上下文丢失时自动切换到 Canvas 渲染。音乐由 Web Audio 在本机合成，默认关闭。
 
-站点的基础路径是 `/tree/`，可在 [Vite 配置](vite.config.ts) 中调整。[GitHub Actions](.github/workflows/deploy.yml) 在推送到 `main` 后执行构建和测试，成功后将静态文件发布到 `gh-pages`。手动部署时需复制整个 `dist/`，包括手势识别所需的 `models/`、`vision/` 和 `gesture-worker.js`。
+开发和本地预览默认使用 `/tree/`。生产构建使用相对路径，同一份文件可用于 GitHub Pages 项目地址和独立域名的根目录。构建后运行 `TEST_SITE_ROOT=1 npx playwright test` 可在根目录下验证。
+
+[GitHub Actions](.github/workflows/deploy.yml) 在推送到 `main` 后执行构建和测试，成功后将静态文件发布到 `gh-pages`。如果仓库的 Pages 设置里已绑定自定义域名，发布时会把该域名写回 `CNAME`。手动部署时需复制整个 `dist/`，包括手势识别所需的 `models/`、`vision/` 和 `gesture-worker.js`。
 
 字体、背景、运行库与模型由本站提供。摄像头授权并启动后才按需加载 [MediaPipe 手势识别](https://ai.google.dev/edge/mediapipe/solutions/vision/gesture_recognizer) 的运行库和[原始模型文件](https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task)。模型使用 float16 第 1 版，SHA-256 为 `97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482`。详见[第三方许可说明](public/THIRD_PARTY_NOTICES.txt)。

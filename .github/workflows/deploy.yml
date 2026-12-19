@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write   # needed for pushing gh-pages
+  pages: read       # preserve the custom domain configured in Pages settings
 
 jobs:
   build-and-deploy:
@@ -30,8 +31,20 @@ jobs:
       - name: Typecheck, build and test the production site
         run: npm test
 
-      - name: Prepare Pages fallback
-        run: cp dist/index.html dist/404.html
+      - name: Check assets and gestures at the custom domain root
+        env:
+          TEST_SITE_ROOT: '1'
+        run: npx playwright test --grep 'production page is self-contained|MediaPipe runs locally'
+
+      - name: Prepare Pages fallback and retain the current domain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/index.html dist/404.html
+          domain=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq '.cname // empty')
+          if [ -n "$domain" ]; then
+            printf '%s\n' "$domain" > dist/CNAME
+          fi
 
       - name: Deploy
         uses: peaceiris/actions-gh-pages@v4

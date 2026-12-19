@@ -27,4 +27,4 @@ npm test           # 构建后执行 Playwright 测试
 - 按帧更新的数据保留在场景实例中。灯色、飘雪和窗口大小变化时保持挂饰位置稳定。
 - 按钮提供可访问名称，纯图标按钮使用 `aria-label`。场景支持键盘操作与系统减少动态效果设置。
 - 照片和视频帧在浏览器中处理。分享字段由 [card.ts](card.ts) 显式选取。
-- `@/*` 映射到项目根目录。GitHub Pages 使用 `/tree/`，静态资源路径遵循 [Vite 配置](vite.config.ts) 的 `base`。推送到 `main` 后由 GitHub Actions 验证并部署。
+- `@/*` 映射到项目根目录。开发与预览使用 `/tree/`，生产构建在 [Vite 配置](vite.config.ts) 中使用相对路径，兼容独立域名。推送到 `main` 后由 GitHub Actions 验证并部署，域名沿用仓库 Pages 设置。

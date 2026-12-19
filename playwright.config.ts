@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
-const baseURL = 'http://127.0.0.1:4197/tree/';
+const base = process.env.TEST_SITE_ROOT === '1' ? '/' : '/tree/';
+const baseURL = 'http://127.0.0.1:4197' + base;
 
 export default defineConfig({
   testDir: './tests',
@@ -18,7 +19,7 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: 'npm run preview -- --host 127.0.0.1 --port 4197 --strictPort',
+    command: 'npm run preview -- --host 127.0.0.1 --port 4197 --strictPort --base ' + base,
     url: baseURL,
     reuseExistingServer: false,
   },
